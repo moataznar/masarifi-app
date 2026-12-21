@@ -426,24 +426,80 @@
             return s.replace(/[٠-٩]/g, d => e.indexOf(d)).toLowerCase().replace(/[أإآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي').replace(/ـ/g,'').replace(/[ًٌٍَُِّْ]/g,'').trim();
         }
 
-        function parseEgyptianExpense(raw) {
-            const text = raw.trim(); if (!text) return null;
+                function parseEgyptianExpense(raw) {
+            const text = raw.trim();
+            if (!text) return null;
             const norm = normAr(text);
-            const m = text.replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).match(/(\d+(?:\.\d+)?)/);
+
+            // Extract amount
+            const cleanDigits = text.replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));
+            const m = cleanDigits.match(/(\d+(?:\.\d+)?)/);
             const amount = m ? parseFloat(m[1]) : null;
-            const today = new Date(); today.setHours(12,0,0,0);
+
+            // Extract relative date
+            const today = new Date();
+            today.setHours(12, 0, 0, 0);
             let dateLabel = 'النهاردة';
-            if (/(اول امبارح|اول امس|من يومين)/.test(norm)) { today.setDate(today.getDate()-2); dateLabel='أول إمبارح'; }
-            else if (/(امبارح|امس|yesterday)/.test(norm)) { today.setDate(today.getDate()-1); dateLabel='إمبارح'; }
-            const dateISO = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`;
+            let matchedPhrase = '';
+            const dayBefore = norm.match(/(اول امبارح|اول امس|من يومين)/);
+            const yesterday = norm.match(/(امبارح|امس|yesterday)/);
+            const todayMatch = norm.match(/(النهارده|النهاردة|اليوم|today)/);
+
+            if (dayBefore) {
+                today.setDate(today.getDate() - 2);
+                dateLabel = 'أول إمبارح';
+                matchedPhrase = dayBefore[0];
+            } else if (yesterday) {
+                today.setDate(today.getDate() - 1);
+                dateLabel = 'إمبارح';
+                matchedPhrase = yesterday[0];
+            } else if (todayMatch) {
+                dateLabel = 'النهاردة';
+                matchedPhrase = todayMatch[0];
+            }
+            const dateISO = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+
+            // Detect category
             let bestCat = null, bestScore = 0;
             for (const c of CATEGORIES) {
                 let s = 0;
-                for (const kw of c.keywords) { if (norm.includes(normAr(kw))) s += 2; }
+                for (const kw of c.keywords) {
+                    if (norm.includes(normAr(kw))) s += 2;
+                }
                 if (s > bestScore) { bestScore = s; bestCat = c; }
             }
-            return { amount, category: bestCat, categoryDetected: !!bestCat, date: dateISO, dateLabel, note: text };
+
+            // Clean up note (remove verbs, currency, amount, date words)
+            const stopWords = [
+                'صرفت', 'دفعت', 'حاسبت', 'اشتريت', 'جبت', 'دفعنا', 'صرفنا', 'شريت',
+                'اتعشيت', 'اتغديت', 'فطرت', 'شحنت', 'حجزت',
+                'في', 'على', 'علي', 'من', 'عن', 'يوم', 'لي', 'ل', 'ب', 'اللي', 'فات', 'الماضي',
+                'النهارده', 'النهاردة', 'امبارح', 'امس', 'اول', 'اليوم', 'منذ', 'بتاع', 'بتاعه', 'عشان', 'لاني',
+                'جنيه', 'جنية', 'جبية', 'جنيها', 'جنيهات', 'مصري', 'مصرية', 'قروش', 'قرش', 'ج', 'ونص',
+                'spent', 'paid', 'bought', 'for', 'on', 'at', 'in', 'last', 'this', 'i', 'egp', 'le', 'pound', 'pounds', 'yesterday', 'today'
+            ].map(normAr);
+
+            let words = cleanDigits.split(/\s+/);
+            if (amount !== null) {
+                const amtStr = String(amount);
+                words = words.filter(w => normAr(w).replace(/^[وب]/, '').replace(/[.,!؟،]/g, '') !== amtStr);
+            }
+            if (matchedPhrase) {
+                const phraseWords = normAr(matchedPhrase).split(/\s+/);
+                words = words.filter(w => !phraseWords.includes(normAr(w).replace(/[.,!؟،]/g, '')));
+            }
+
+            let cleanNote = words
+                .map(w => w.replace(/[.,!؟،]/g, '').replace(/^بـ?(?=\d)/, '').trim())
+                .filter(w => w && w.length >= 2 && !stopWords.includes(normAr(w)))
+                .join(' ')
+                .trim();
+
+            if (!cleanNote && bestCat) cleanNote = bestCat.name;
+
+            return { amount, category: bestCat, categoryDetected: !!bestCat, date: dateISO, dateLabel, note: cleanNote };
         }
+
 
         function handleSmartInput() {
             const inp = document.getElementById('smartTextInput'), fb = document.getElementById('parseFeedback');
