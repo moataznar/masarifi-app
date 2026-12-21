@@ -421,68 +421,170 @@
             if (window.syncExpensesToCloud) window.syncExpensesToCloud(expenses);
         }
 
-        function normAr(s) {
-            const e = ['٠','١','٢','٣','٤','٥','٦','٧','٨','٩'];
-            return s.replace(/[٠-٩]/g, d => e.indexOf(d)).toLowerCase().replace(/[أإآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي').replace(/ـ/g,'').replace(/[ًٌٍَُِّْ]/g,'').trim();
+        function normAr(str) {
+            const eastern = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
+            return str.replace(/[٠-٩]/g, d => eastern.indexOf(d))
+                .toLowerCase()
+                .replace(/[أإآ]/g, 'ا')
+                .replace(/ة/g, 'ه')
+                .replace(/ى/g, 'ي')
+                .replace(/ـ/g, '')
+                .replace(/[ًٌٍَُِّْ]/g, '')
+                .trim();
         }
 
-                function parseEgyptianExpense(raw) {
-            const text = raw.trim();
-            if (!text) return null;
-            const norm = normAr(text);
+        function extractAmountFromText(text) {
+            const eastern = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
+            const clean = text.replace(/[٠-٩]/g, d => eastern.indexOf(d));
+            const digitMatch = clean.match(/(\d+(?:\.\d+)?)/);
+            if (digitMatch) {
+                return parseFloat(digitMatch[1]);
+            }
 
-            // Extract amount
-            const cleanDigits = text.replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));
-            const m = cleanDigits.match(/(\d+(?:\.\d+)?)/);
-            const amount = m ? parseFloat(m[1]) : null;
+            const wordMap = [
+                { pattern: /الفين/, val: 2000 },
+                { pattern: /الف ونص/, val: 1500 },
+                { pattern: /الف/, val: 1000 },
+                { pattern: /تسعميه|تسعمائه/, val: 900 },
+                { pattern: /تمنميه|ثمانمائه/, val: 800 },
+                { pattern: /سبعميه|سبعمائه/, val: 700 },
+                { pattern: /ستميه|ستمائه/, val: 600 },
+                { pattern: /خمسميه|خمسمائه/, val: 500 },
+                { pattern: /ربعميه|ربعمائه/, val: 400 },
+                { pattern: /تلتميه|ثلاثمائه/, val: 300 },
+                { pattern: /ميتين|مائتين/, val: 200 },
+                { pattern: /ميه وخمسين|مائه وخمسين/, val: 150 },
+                { pattern: /ميه|مائه/, val: 100 },
+                { pattern: /تسعين/, val: 90 },
+                { pattern: /تمانين|ثمانين/, val: 80 },
+                { pattern: /سبعين/, val: 70 },
+                { pattern: /ستين/, val: 60 },
+                { pattern: /خمسين/, val: 50 },
+                { pattern: /اربعين/, val: 40 },
+                { pattern: /تلاتين|ثلاثين/, val: 30 },
+                { pattern: /عشرين/, val: 20 },
+                { pattern: /خمستاشر|خمسه عشر/, val: 15 },
+                { pattern: /عشره/, val: 10 }
+            ];
 
-            // Extract relative date
+            const norm = normAr(clean);
+            for (const item of wordMap) {
+                if (item.pattern.test(norm)) {
+                    return item.val;
+                }
+            }
+            return null;
+        }
+
+        function extractRelativeDate(normText) {
             const today = new Date();
             today.setHours(12, 0, 0, 0);
+            let targetDate = new Date(today);
             let dateLabel = 'النهاردة';
             let matchedPhrase = '';
-            const dayBefore = norm.match(/(اول امبارح|اول امس|من يومين)/);
-            const yesterday = norm.match(/(امبارح|امس|yesterday)/);
-            const todayMatch = norm.match(/(النهارده|النهاردة|اليوم|today)/);
 
-            if (dayBefore) {
-                today.setDate(today.getDate() - 2);
+            const dayBeforeMatch = normText.match(/(اول امبارح|اول امس|من يومين|day before yesterday)/i);
+            const yesterdayMatch = normText.match(/(امبارح|امس|yesterday)/i);
+            const todayMatch = normText.match(/(النهارده|النهاردة|اليوم|today)/i);
+
+            if (dayBeforeMatch) {
+                targetDate.setDate(today.getDate() - 2);
                 dateLabel = 'أول إمبارح';
-                matchedPhrase = dayBefore[0];
-            } else if (yesterday) {
-                today.setDate(today.getDate() - 1);
+                matchedPhrase = dayBeforeMatch[0];
+            } else if (yesterdayMatch) {
+                targetDate.setDate(today.getDate() - 1);
                 dateLabel = 'إمبارح';
-                matchedPhrase = yesterday[0];
+                matchedPhrase = yesterdayMatch[0];
             } else if (todayMatch) {
                 dateLabel = 'النهاردة';
                 matchedPhrase = todayMatch[0];
-            }
-            const dateISO = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+            } else {
+                const weekdays = [
+                    { day: 0, label: 'الأحد اللي فات', regex: /(?:last\s+|on\s+|يوم\s+)?(sunday|الاحد|الحد)(?:\s+اللي\s+فات|\s+الماضي)?/i },
+                    { day: 1, label: 'الإثنين اللي فات', regex: /(?:last\s+|on\s+|يوم\s+)?(monday|الاتنين|الاثنين)(?:\s+اللي\s+فات|\s+الماضي)?/i },
+                    { day: 2, label: 'الثلاثاء اللي فات', regex: /(?:last\s+|on\s+|يوم\s+)?(tuesday|التلات|الثلاثاء)(?:\s+اللي\s+فات|\s+الماضي)?/i },
+                    { day: 3, label: 'الأربعاء اللي فات', regex: /(?:last\s+|on\s+|يوم\s+)?(wednesday|الاربع|الاربعاء)(?:\s+اللي\s+فات|\s+الماضي)?/i },
+                    { day: 4, label: 'الخميس اللي فات', regex: /(?:last\s+|on\s+|يوم\s+)?(thursday|الخميس)(?:\s+اللي\s+فات|\s+الماضي)?/i },
+                    { day: 5, label: 'الجمعة اللي فات', regex: /(?:last\s+|on\s+|يوم\s+)?(friday|الجمعه)(?:\s+اللي\s+فات|\s+الماضي)?/i },
+                    { day: 6, label: 'السبت اللي فات', regex: /(?:last\s+|on\s+|يوم\s+)?(saturday|السبت)(?:\s+اللي\s+فات|\s+الماضي)?/i }
+                ];
 
-            // Detect category
-            let bestCat = null, bestScore = 0;
-            for (const c of CATEGORIES) {
-                let s = 0;
-                for (const kw of c.keywords) {
-                    if (norm.includes(normAr(kw))) s += 2;
+                for (const w of weekdays) {
+                    const match = normText.match(w.regex);
+                    if (match) {
+                        let diff = today.getDay() - w.day;
+                        if (diff <= 0) diff += 7;
+                        targetDate.setDate(today.getDate() - diff);
+                        dateLabel = w.label;
+                        matchedPhrase = match[0];
+                        break;
+                    }
                 }
-                if (s > bestScore) { bestScore = s; bestCat = c; }
             }
 
-            // Clean up note (remove verbs, currency, amount, date words)
+            const yyyy = targetDate.getFullYear();
+            const mm = String(targetDate.getMonth() + 1).padStart(2, '0');
+            const dd = String(targetDate.getDate()).padStart(2, '0');
+
+            return { dateISO: `${yyyy}-${mm}-${dd}`, dateLabel, matchedPhrase };
+        }
+
+        function detectCategorySmart(normText) {
+            const tokens = normText.split(/\s+/).map(t => t.replace(/^(و|ب|ل|ال|وال|بال|لل)/, ''));
+            let bestCat = null;
+            let bestScore = 0;
+
+            for (const cat of CATEGORIES) {
+                let score = 0;
+                for (const kw of cat.keywords) {
+                    const normKw = normAr(kw);
+                    if (normKw.includes(' ')) {
+                        if (normText.includes(normKw)) {
+                            score += 4;
+                        }
+                    } else {
+                        if (tokens.includes(normKw)) {
+                            score += 3;
+                        } else if (normKw.length >= 4 && normText.includes(normKw)) {
+                            score += 1;
+                        }
+                    }
+                }
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestCat = cat;
+                }
+            }
+            return bestCat;
+        }
+
+        function parseEgyptianExpense(rawText) {
+            const text = rawText.trim();
+            if (!text) return null;
+
+            const norm = normAr(text);
+            const amount = extractAmountFromText(text);
+            const { dateISO, dateLabel, matchedPhrase } = extractRelativeDate(norm);
+            const matchedCat = detectCategorySmart(norm);
+            const categoryDetected = !!matchedCat;
+
             const stopWords = [
-                'صرفت', 'دفعت', 'حاسبت', 'اشتريت', 'جبت', 'دفعنا', 'صرفنا', 'شريت',
-                'اتعشيت', 'اتغديت', 'فطرت', 'شحنت', 'حجزت',
+                'صرفت', 'دفعت', 'حاسبت', 'اشتريت', 'جبت', 'دفعنا', 'صرفنا', 'شريت', 'اتعشيت', 'اتغديت', 'فطرت', 'شحنت', 'حجزت',
                 'في', 'على', 'علي', 'من', 'عن', 'يوم', 'لي', 'ل', 'ب', 'اللي', 'فات', 'الماضي',
                 'النهارده', 'النهاردة', 'امبارح', 'امس', 'اول', 'اليوم', 'منذ', 'بتاع', 'بتاعه', 'عشان', 'لاني',
                 'جنيه', 'جنية', 'جبية', 'جنيها', 'جنيهات', 'مصري', 'مصرية', 'قروش', 'قرش', 'ج', 'ونص',
                 'spent', 'paid', 'bought', 'for', 'on', 'at', 'in', 'last', 'this', 'i', 'egp', 'le', 'pound', 'pounds', 'yesterday', 'today'
-            ].map(normAr);
+            ];
+            const normStopWords = stopWords.map(sw => normAr(sw));
 
-            let words = cleanDigits.split(/\s+/);
+            const eastern = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
+            let words = text.replace(/[٠-٩]/g, d => eastern.indexOf(d)).split(/\s+/);
             if (amount !== null) {
                 const amtStr = String(amount);
-                words = words.filter(w => normAr(w).replace(/^[وب]/, '').replace(/[.,!؟،]/g, '') !== amtStr);
+                words = words.filter(w => {
+                    const cleaned = normAr(w).replace(/^[وب]/, '').replace(/[.,!؟،]/g, '');
+                    return cleaned !== amtStr && w !== amtStr;
+                });
             }
             if (matchedPhrase) {
                 const phraseWords = normAr(matchedPhrase).split(/\s+/);
@@ -490,35 +592,81 @@
             }
 
             let cleanNote = words
-                .map(w => w.replace(/[.,!؟،]/g, '').replace(/^بـ?(?=\d)/, '').trim())
-                .filter(w => w && w.length >= 2 && !stopWords.includes(normAr(w)))
+                .map(w => {
+                    let cleaned = w.replace(/[.,!؟،]/g, '').trim();
+                    if (/^بـ/.test(cleaned) || /^ب\d/.test(cleaned)) {
+                        cleaned = cleaned.replace(/^بـ?/, '');
+                    }
+                    return cleaned;
+                })
+                .filter(w => {
+                    if (!w || w.length < 2) return false;
+                    const nw = normAr(w);
+                    return !normStopWords.includes(nw);
+                })
                 .join(' ')
                 .trim();
 
-            if (!cleanNote && bestCat) cleanNote = bestCat.name;
+            if (!cleanNote) {
+                cleanNote = matchedCat ? matchedCat.name : '';
+            }
 
-            return { amount, category: bestCat, categoryDetected: !!bestCat, date: dateISO, dateLabel, note: cleanNote };
+            return {
+                amount,
+                category: matchedCat,
+                categoryDetected,
+                date: dateISO,
+                dateLabel,
+                note: cleanNote
+            };
         }
-
 
         function handleSmartInput() {
-            const inp = document.getElementById('smartTextInput'), fb = document.getElementById('parseFeedback');
-            const parsed = parseEgyptianExpense(inp.value);
-            if (!parsed) { window.showToast('اكتب أو قول الجملة الأول'); return; }
-            if (parsed.amount > 0) document.getElementById('amountInput').value = parsed.amount;
-            if (parsed.category) selectCategory(parsed.category.id);
+            const inp = document.getElementById('smartTextInput');
+            const fb = document.getElementById('parseFeedback');
+            const rawText = inp.value.trim();
+
+            if (!rawText) {
+                window.showToast('اكتب أو قول الجملة الأول');
+                return;
+            }
+
+            const parsed = parseEgyptianExpense(rawText);
+            if (!parsed) return;
+
+            if (parsed.amount && parsed.amount > 0) {
+                document.getElementById('amountInput').value = parsed.amount;
+            }
+            if (parsed.category) {
+                selectCategory(parsed.category.id);
+            }
             document.getElementById('dateInput').value = parsed.date;
             document.getElementById('noteInput').value = parsed.note;
-            fb.classList.remove('hidden','warning','success');
-            if (parsed.amount > 0 && parsed.categoryDetected) {
+
+            fb.classList.remove('hidden', 'warning', 'success');
+            if (parsed.amount && parsed.amount > 0 && parsed.categoryDetected) {
                 fb.classList.add('success');
-                fb.innerHTML = `✅ تم فهم: <strong>${parsed.amount} ج.م</strong> في قطاع <strong>${parsed.category.name}</strong> (${parsed.dateLabel})`;
-                if (document.getElementById('autoSaveVoiceCheck').checked) { saveExpense(); inp.value = ''; }
+                fb.innerHTML = `✅ تم فهم: <strong>${parsed.amount} ج.م</strong> في قطاع <strong>${parsed.category.name}</strong> (${parsed.dateLabel} - ${parsed.date}) — "${parsed.note}"`;
+
+                if (document.getElementById('autoSaveVoiceCheck').checked) {
+                    saveExpense();
+                    inp.value = '';
+                }
             } else {
                 fb.classList.add('warning');
-                fb.innerHTML = `⚠️ المبلغ: <strong>${parsed.amount || 'غير محدد'}</strong> | القطاع: <strong>${parsed.category ? parsed.category.name : 'اختر يدوياً'}</strong>`;
+                const catMsg = parsed.categoryDetected
+                    ? `قطاع <strong>${parsed.category.name}</strong>`
+                    : `لم يتم تحديد القطاع (اختره يدوياً)`;
+                const amtMsg = parsed.amount
+                    ? `<strong>${parsed.amount} ج.م</strong>`
+                    : `لم يتم التعرف على المبلغ`;
+                fb.innerHTML = `⚠️ ${amtMsg} | ${catMsg} | التاريخ: <strong>${parsed.dateLabel} (${parsed.date})</strong>`;
+                if (!parsed.amount) {
+                    document.getElementById('amountInput').focus();
+                }
             }
         }
+
 
         function toggleVoiceRecognition() {
             const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
